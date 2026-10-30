@@ -38,6 +38,13 @@ td small{color:var(--sub);margin-left:6px}
 .st-b{color:var(--bless);font-weight:600}
 .st-c{color:var(--curse);font-weight:600}
 .empty{padding:28px;text-align:center;color:var(--sub)}
+.tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;border-top:1px solid var(--line);padding-top:10px;font-size:.9rem}
+.tools label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.tools input,.idf input{width:18px;height:18px;accent-color:var(--acc);flex:none;margin:0}
+.tools button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:5px;cursor:pointer}
+.tools button.warn{border-color:var(--curse);color:var(--curse)}
+.idf{display:flex;gap:8px;align-items:center;cursor:pointer}
+tr.done td{opacity:.5}
 .sortm{display:none;margin-bottom:8px;font-size:.9rem;color:var(--sub);align-items:center;gap:8px}
 .sortm select{width:auto}
 @media (max-width:640px){
@@ -78,8 +85,13 @@ td small{color:var(--sub);margin-left:6px}
    <label class="t" for="name">名前</label>
    <input type="text" id="name" placeholder="例: 識別">
   </div>
+  <div class="tools">
+   <label><input type="checkbox" id="hideDone"> 識別済みを隠す</label>
+   <span id="doneCount" style="color:var(--sub)"></span>
+   <button type="button" id="clearDone">識別チェックをリセット</button>
+  </div>
  </div>
- <p class="note">買値・売値を入力すると、その価格になる「アイテム・状態・回数」の組み合わせをすべて表示します（両方入力した場合は両方に一致するもの）。祝福は草と巻物のみ、回数は杖と壺のみが対象で、アイテムごとの回数の最小〜最大の範囲で探します。未入力のときは、通常状態の価格を回数ごとに表示します。</p>
+ <p class="note">買値・売値を入力すると、その価格になる「アイテム・状態・回数」の組み合わせをすべて表示します（両方入力した場合は両方に一致するもの）。祝福は草と巻物のみ、名前の左のチェックは識別済みの印で、同じ名前のアイテムすべて（回数・状態違いを含む）に付き、このブラウザに保存されます。回数は杖と壺のみが対象で、アイテムごとの回数の最小〜最大の範囲で探します。未入力のときは、通常状態の価格を回数ごとに表示します。</p>
 </section>
 
 <div class="bar"><span id="count"></span><button class="reset" id="reset" type="button">条件をリセット</button></div>
@@ -108,6 +120,10 @@ const BLESSABLE = new Set(["巻物","草"]);
 const STATES = {n:"通常", b:"祝福", c:"呪い"};
 const $ = id => document.getElementById(id);
 let sortKey = "", sortDir = 1;
+const KEY = "shiren6_identified";
+let ident = new Set();
+try { ident = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch (e) {}
+function saveIdent(){ try { localStorage.setItem(KEY, JSON.stringify([...ident])); } catch (e) {} }
 
 $("types").innerHTML = TYPES.map(t =>
   `<label><input type="checkbox" value="${t}" checked><span>${t}</span></label>`).join("");
@@ -136,6 +152,7 @@ function render(){
   let list = ALL.filter(v =>
     types.includes(v.type) &&
     (!q || v.name.includes(q)) &&
+    !($("hideDone").checked && ident.has(v.name)) &&
     (priced ? (buy === null || v.b === buy) && (sell === null || v.s === sell)
             : v.st === "n"));
   if (sortKey) {
@@ -144,9 +161,10 @@ function render(){
   }
   $("rows").innerHTML = list.length ? list.map(v => {
     const cls = v.st === "b" ? "st-b" : v.st === "c" ? "st-c" : "";
-    return `<tr><td class="tp" data-l="種別">${v.type}</td><td class="nm">${v.name}</td><td class="stt ${cls}" data-l="状態">${STATES[v.st]}</td><td class="n cn" data-l="回数">${v.c === null ? "－" : v.c}</td><td class="n by" data-l="買値">${v.b.toLocaleString()}</td><td class="n sl" data-l="売値">${v.s.toLocaleString()}</td></tr>`;
+    return `<tr class="${ident.has(v.name) ? "done" : ""}"><td class="tp" data-l="種別">${v.type}</td><td class="nm"><label class="idf"><input type="checkbox" data-n="${v.name}"${ident.has(v.name) ? " checked" : ""} aria-label="${v.name}を識別済みにする"><span>${v.name}</span></label></td><td class="stt ${cls}" data-l="状態">${STATES[v.st]}</td><td class="n cn" data-l="回数">${v.c === null ? "－" : v.c}</td><td class="n by" data-l="買値">${v.b.toLocaleString()}</td><td class="n sl" data-l="売値">${v.s.toLocaleString()}</td></tr>`;
   }).join("") : `<tr><td colspan="6" class="empty">条件に合うアイテムがありません。価格を確認してください。</td></tr>`;
   $("count").textContent = `${list.length} 件`;
+  $("doneCount").textContent = `識別済み ${ident.size} 件`;
 }
 
 document.querySelectorAll("input").forEach(e => e.addEventListener("input", render));
@@ -155,6 +173,23 @@ document.querySelectorAll("th button").forEach(b => b.addEventListener("click", 
   sortDir = (sortKey === k) ? -sortDir : 1;
   sortKey = k; render();
 }));
+$("rows").addEventListener("change", e => {
+  const n = e.target.dataset.n; if (!n) return;
+  e.target.checked ? ident.add(n) : ident.delete(n);
+  saveIdent(); render();
+});
+let clearTimer = null;
+$("clearDone").addEventListener("click", e => {
+  const b = e.currentTarget;
+  if (!clearTimer) {
+    b.textContent = "もう一度押すと全解除"; b.classList.add("warn");
+    clearTimer = setTimeout(() => { clearTimer = null; b.textContent = "識別チェックをリセット"; b.classList.remove("warn"); }, 4000);
+    return;
+  }
+  clearTimeout(clearTimer); clearTimer = null;
+  b.textContent = "識別チェックをリセット"; b.classList.remove("warn");
+  ident.clear(); saveIdent(); render();
+});
 $("sortm").addEventListener("change", e => { sortKey = e.target.value; sortDir = 1; render(); });
 $("reset").addEventListener("click", () => {
   document.querySelectorAll("#types input").forEach(e => e.checked = true);
